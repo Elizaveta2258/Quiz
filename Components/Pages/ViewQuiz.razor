@@ -1,0 +1,253 @@
+@page "/view-quiz/{QuizId:int}"
+@attribute [Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@inject IQuizService QuizService
+@inject NavigationManager Navigation
+
+<PageTitle>Просмотр викторины | QuizTrainer</PageTitle>
+
+@if (isLoading)
+{
+    <div class="loading-state">
+        <div class="spinner"></div>
+        <p>Загрузка вопросов...</p>
+    </div>
+}
+else if (quiz == null)
+{
+    <div class="error-state">
+        <h2>Викторина не найдена</h2>
+        <a href="/quizzes" class="btn btn-primary">Вернуться к списку</a>
+    </div>
+}
+else
+{
+    <div class="page-container">
+        <div class="page-header">
+            <div class="header-content">
+                <a href="/quizzes" class="back-link">← Назад к списку</a>
+                <h1>@quiz.Title</h1>
+                <p class="description">@(string.IsNullOrEmpty(quiz.Description) ? "Без описания" : quiz.Description)</p>
+                <div class="meta-info">
+                    <span class="badge">👤 Автор: @(quiz.User?.Username ?? "Система")</span>
+                    <span class="badge">📅 Создана: @quiz.CreatedDate.ToString("dd.MM.yyyy")</span>
+                    <span class="badge">❓ Вопросов: @questions.Count</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="questions-list">
+            @for (int i = 0; i < questions.Count; i++)
+            {
+                var q = questions[i];
+                <div class="question-card">
+                    <div class="q-header">
+                        <span class="q-number">Вопрос @(i + 1)</span>
+                    </div>
+                    <div class="q-body">
+                        <p class="q-text">@q.Text</p>
+                        <div class="answers-grid">
+                            @foreach (var a in q.Answers)
+                            {
+                                <div class="answer-item @(a.IsCorrect ? "correct" : "")">
+                                    <span class="status-icon">@(a.IsCorrect ? "✅" : "❌")</span>
+                                    <span class="answer-text">@a.Text</span>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+        
+        @if (questions.Count == 0)
+        {
+            <div class="empty-questions">
+                <p>В этой викторине еще нет вопросов.</p>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int QuizId { get; set; }
+    private Quiz? quiz;
+    private List<Question> questions = new();
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        isLoading = true;
+        try
+        {
+            quiz = await QuizService.GetQuizByIdAsync(QuizId);
+            if (quiz != null)
+            {
+                questions = await QuizService.GetQuestionsByQuizIdAsync(QuizId);
+                foreach (var q in questions)
+                {
+                    q.Answers = await QuizService.GetAnswersByQuestionIdAsync(q.Id);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading quiz: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+}
+
+<style>
+    .page-container {
+        max-width: 900px;
+        margin: 0 auto;
+        padding-bottom: 4rem;
+    }
+
+    .page-header {
+        background: white;
+        border-radius: 20px;
+        padding: 2rem;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        margin-bottom: 2rem;
+        border: 1px solid #f1f5f9;
+    }
+
+    .back-link {
+        color: #6366f1;
+        text-decoration: none;
+        font-weight: 500;
+        display: inline-block;
+        margin-bottom: 1rem;
+    }
+
+    .back-link:hover {
+        text-decoration: underline;
+    }
+
+    .page-header h1 {
+        margin: 0 0 1rem 0;
+        font-size: 2rem;
+        color: #1e293b;
+    }
+
+    .description {
+        color: #64748b;
+        font-size: 1.1rem;
+        margin-bottom: 1.5rem;
+    }
+
+    .meta-info {
+        display: flex;
+        gap: 1rem;
+        flex-wrap: wrap;
+    }
+
+    .badge {
+        background: #f1f5f9;
+        color: #475569;
+        padding: 0.5rem 1rem;
+        border-radius: 9999px;
+        font-size: 0.875rem;
+        font-weight: 600;
+    }
+
+    .questions-list {
+        display: flex;
+        flex-direction: column;
+        gap: 1.5rem;
+    }
+
+    .question-card {
+        background: white;
+        border-radius: 20px;
+        overflow: hidden;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+        border: 1px solid #f1f5f9;
+    }
+
+    .q-header {
+        background: #f8fafc;
+        padding: 1rem 2rem;
+        border-bottom: 1px solid #f1f5f9;
+    }
+
+    .q-number {
+        font-weight: 700;
+        color: #6366f1;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        font-size: 0.875rem;
+    }
+
+    .q-body {
+        padding: 2rem;
+    }
+
+    .q-text {
+        font-size: 1.25rem;
+        font-weight: 600;
+        color: #1e293b;
+        margin-bottom: 1.5rem;
+    }
+
+    .answers-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 1rem;
+    }
+
+    .answer-item {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        padding: 1rem 1.5rem;
+        background: #f8fafc;
+        border-radius: 12px;
+        border: 1px solid #f1f5f9;
+        transition: transform 0.2s;
+    }
+
+    .answer-item.correct {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+    }
+
+    .status-icon {
+        font-size: 1.25rem;
+    }
+
+    .answer-text {
+        font-weight: 500;
+        color: #334155;
+    }
+
+    .answer-item.correct .answer-text {
+        color: #16a34a;
+    }
+
+    .loading-state, .error-state, .empty-questions {
+        text-align: center;
+        padding: 5rem 2rem;
+        color: #64748b;
+    }
+
+    .spinner {
+        width: 40px;
+        height: 40px;
+        border: 4px solid #f3f3f3;
+        border-top: 4px solid #6366f1;
+        border-radius: 50%;
+        margin: 0 auto 1rem;
+        animation: spin 1s linear infinite;
+    }
+
+    @@keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+</style>

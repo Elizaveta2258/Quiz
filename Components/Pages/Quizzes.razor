@@ -1,0 +1,310 @@
+@page "/quizzes"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject IQuizService QuizService
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+@using System.Security.Claims
+
+<PageTitle>Викторины | QuizTrainer</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1>@(isAdmin ? "Все викторины" : "Мои викторины")</h1>
+        <p class="page-subtitle">@(isAdmin ? "Управление всеми тестами на сайте" : "Создавайте, редактируйте и проходите тесты")</p>
+    </div>
+    @if (!isAdmin)
+    {
+        <a href="/create-quiz" class="btn btn-primary" @onclick:stopPropagation="true">+ Новая викторина</a>
+    }
+</div>
+
+@if (quizzes == null)
+{
+    <div class="loading-state">
+        <p>Загрузка викторин...</p>
+    </div>
+}
+else if (quizzes.Count == 0)
+{
+    <div class="empty-state">
+        <div class="empty-icon">📝</div>
+        <h2>Пока нет викторин</h2>
+        <p>Создайте свою первую викторину, чтобы начать тренировку.</p>
+        <a href="/create-quiz" class="btn btn-primary btn-lg">Создать викторину</a>
+    </div>
+}
+else
+{
+    <div class="quizzes-grid">
+        @foreach (var quiz in quizzes)
+        {
+            var quizId = quiz.Id;
+            var questionCount = GetQuestionCount(quizId);
+            var canStart = questionCount > 0;
+            
+            <div class="quiz-card clickable" @onclick="() => NavigateToQuiz(quizId, canStart)">
+                <div class="quiz-card-content">
+                    <h3>@quiz.Title</h3>
+                    <p class="quiz-description">@(string.IsNullOrEmpty(quiz.Description) ? "Без описания" : quiz.Description)</p>
+                    <div class="quiz-meta">
+                        <span class="meta-item">❓ @questionCount вопросов</span>
+                        <span class="meta-item">📅 @quiz.CreatedDate.ToString("dd.MM.yyyy")</span>
+                        @if (isAdmin)
+                        {
+                            <span class="meta-item">👤 @(quiz.User?.Username ?? "Система")</span>
+                        }
+                    </div>
+                </div>
+                @if (!isAdmin)
+                {
+                    <div class="quiz-actions" @onclick:stopPropagation="true">
+                        @if (canStart)
+                        {
+                            <a href="/take-quiz/@quiz.Id" class="btn btn-primary">▶ Начать</a>
+                        }
+                        else
+                        {
+                            <span class="btn btn-disabled" title="Добавьте вопросы">▶ Начать</span>
+                        }
+                        <a href="/edit-quiz/@quiz.Id" class="btn btn-secondary">✏ Изменить</a>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+    
+    <div class="page-footer">
+        <p>@(isAdmin ? "Всего викторин на сайте" : "Ваших викторин"): @quizzes.Count</p>
+        @if (!isAdmin)
+        {
+            <a href="/blitz" class="btn btn-accent">⚡ Блиц-опрос</a>
+        }
+    </div>
+}
+
+@code {
+    private List<Quiz>? quizzes;
+    private Dictionary<int, int> questionCounts = new();
+    private bool isAdmin = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        int? userId = null;
+
+        isAdmin = user.IsInRole("Admin");
+
+        if (user.Identity.IsAuthenticated && !isAdmin)
+        {
+            var idClaim = user.FindFirst("Id");
+            if (idClaim != null && int.TryParse(idClaim.Value, out int id))
+            {
+                userId = id;
+            }
+        }
+
+        quizzes = (await QuizService.GetAllQuizzesAsync(userId))
+            .OrderByDescending(q => q.CreatedDate)
+            .ToList();
+        
+        if (quizzes != null)
+        {
+            foreach (var quiz in quizzes)
+            {
+                var questions = await QuizService.GetQuestionsByQuizIdAsync(quiz.Id);
+                questionCounts[quiz.Id] = questions.Count;
+            }
+        }
+    }
+
+    private int GetQuestionCount(int quizId)
+    {
+        return questionCounts.TryGetValue(quizId, out var count) ? count : 0;
+    }
+    
+    private void NavigateToQuiz(int quizId, bool canStart)
+    {
+        if (isAdmin)
+        {
+            Navigation.NavigateTo($"/view-quiz/{quizId}");
+        }
+        else if (canStart)
+        {
+            Navigation.NavigateTo($"/take-quiz/{quizId}");
+        }
+    }
+}
+
+<style>
+    .page-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 2rem;
+        flex-wrap: wrap;
+        gap: 1rem;
+    }
+    
+    .page-header h1 {
+        margin: 0;
+    }
+    
+    .page-subtitle {
+        color: #64748b;
+        margin: 0.25rem 0 0 0;
+    }
+
+    .quizzes-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+        gap: 1.5rem;
+    }
+    
+    .quiz-card {
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-md);
+        transition: var(--transition);
+        border: 1px solid #f1f5f9;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+    
+    .quiz-card.clickable {
+        cursor: pointer;
+    }
+    
+    .quiz-card:hover {
+        transform: translateY(-4px);
+        box-shadow: var(--shadow-lg);
+        border-color: var(--primary-color);
+    }
+    
+    .quiz-card-content {
+        padding: 1.5rem;
+        flex: 1;
+    }
+    
+    .quiz-card h3 {
+        margin: 0 0 0.75rem 0;
+        color: var(--heading-color);
+        font-size: 1.25rem;
+    }
+    
+    .quiz-description {
+        color: #64748b;
+        margin-bottom: 1rem;
+        line-height: 1.5;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        min-height: 3rem;
+    }
+    
+    .quiz-meta {
+        display: flex;
+        gap: 1rem;
+        font-size: 0.875rem;
+        color: #94a3b8;
+        padding-top: 1rem;
+        border-top: 1px solid #f1f5f9;
+    }
+    
+    .meta-item {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+    
+    .quiz-actions {
+        padding: 1rem 1.5rem;
+        background-color: #f8fafc;
+        border-top: 1px solid #f1f5f9;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.75rem;
+    }
+    
+    .quiz-actions .btn {
+        text-align: center;
+        justify-content: center;
+        position: relative;
+        z-index: 2;
+    }
+    
+    .btn-disabled {
+        background: #e2e8f0;
+        color: #94a3b8;
+        cursor: not-allowed;
+        padding: 0.625rem 1.25rem;
+        border-radius: 8px;
+        font-weight: 600;
+        text-align: center;
+    }
+    
+    .empty-state {
+        text-align: center;
+        padding: 4rem 2rem;
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+        border: 2px dashed #cbd5e1;
+    }
+    
+    .empty-icon {
+        font-size: 4rem;
+        margin-bottom: 1.5rem;
+        opacity: 0.5;
+    }
+    
+    .empty-state h2 {
+        margin-bottom: 0.5rem;
+    }
+    
+    .empty-state p {
+        color: #64748b;
+        margin-bottom: 2rem;
+    }
+    
+    .loading-state {
+        text-align: center;
+        padding: 3rem;
+        color: #64748b;
+    }
+    
+    .page-footer {
+        margin-top: 2rem;
+        padding: 1.5rem;
+        background: white;
+        border-radius: var(--radius);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        box-shadow: var(--shadow-sm);
+    }
+    
+    .page-footer p {
+        margin: 0;
+        color: #64748b;
+    }
+    
+    .btn-accent {
+        background: linear-gradient(135deg, #f59e0b, #ef4444);
+        color: white;
+        border: none;
+    }
+    
+    .btn-accent:hover {
+        filter: brightness(1.1);
+        transform: translateY(-2px);
+    }
+    
+    .btn-lg {
+        padding: 1rem 2rem;
+        font-size: 1.1rem;
+    }
+</style>

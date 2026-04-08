@@ -1,0 +1,587 @@
+@page "/blitz"
+@rendermode InteractiveServer
+@inject IQuizService QuizService
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Блиц-опрос | QuizTrainer</PageTitle>
+
+<div class="blitz-container">
+    @if (!gameStarted && !gameFinished)
+    {
+        <div class="blitz-card intro-card">
+            <div class="icon-header">⚡</div>
+            <h1>Блиц-опрос</h1>
+            <p class="description">Проверьте свои знания! 10 случайных вопросов, 60 секунд.</p>
+            
+            <div class="rules-list">
+                <div class="rule-item">
+                    <span class="icon">⏱️</span>
+                    <span class="text">60 секунд на всё</span>
+                </div>
+                <div class="rule-item">
+                    <span class="icon">❓</span>
+                    <span class="text">10 случайных вопросов</span>
+                </div>
+                <div class="rule-item">
+                    <span class="icon">🎯</span>
+                    <span class="text">Мгновенный результат</span>
+                </div>
+            </div>
+
+            <div class="blitz-actions">
+                @if (totalQuestionsAvailable < 10)
+                {
+                    <div class="alert alert-warning">
+                          ⚠️ Доступно вопросов: @totalQuestionsAvailable из 10
+                    </div>
+                    <button class="btn btn-primary btn-lg btn-block btn-disabled" disabled title="Недостаточно вопросов">🚀 Начать блиц</button>
+                    <a href="/create-quiz" class="btn btn-secondary btn-lg btn-block">Создать викторину (+ вопросы)</a>
+                }
+                else
+                {
+                    <button class="btn btn-primary btn-lg btn-block" @onclick="StartGame">🚀 Начать блиц</button>
+                    <a href="/create-quiz" class="btn btn-outline-secondary btn-lg btn-block">Создать новую викторину</a>
+                }
+                <a href="/" class="btn btn-link btn-block">На главную</a>
+            </div>
+        </div>
+    }
+    else if (gameStarted && !gameFinished)
+    {
+        <div class="game-layout">
+            <div class="game-header">
+                <div class="progress-container">
+                    <div class="progress-text">
+                        <span>Вопрос @(currentQuestionIndex + 1)</span>
+                        <span class="text-muted">из @blitzQuestions.Count</span>
+                    </div>
+                    <div class="progress-bar-track">
+                        <div class="progress-bar-fill" style="width: @((currentQuestionIndex + 1) * 100 / blitzQuestions.Count)%"></div>
+                    </div>
+                </div>
+                <div class="timer-badge @(timeLeft <= 10 ? "timer-danger" : "")">
+                    <span class="timer-icon">⏱️</span>
+                    <span class="timer-value">@timeLeft</span>
+                </div>
+            </div>
+
+            @if (currentQuestion != null)
+            {
+                <div class="question-card">
+                    <h2 class="question-title">@currentQuestion.Text</h2>
+                    
+                    <div class="answers-grid">
+                        @foreach (var answer in currentQuestion.Answers)
+                        {
+                            <button class="answer-btn @(selectedAnswerId == answer.Id ? "selected" : "")" 
+                                    @onclick="() => SelectAndSubmit(answer.Id)">
+                                <span class="answer-marker"></span>
+                                <span class="answer-text">@answer.Text</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else if (gameFinished)
+    {
+        <div class="blitz-card results-card">
+            <div class="results-header">
+                <div class="result-emoji">
+                    @if (correctAnswers >= 8) { <text>🏆</text> }
+                    else if (correctAnswers >= 5) { <text>👍</text> }
+                    else { <text>💪</text> }
+                </div>
+                <h1>Результат</h1>
+            </div>
+            
+            <div class="score-circle">
+                <div class="score-number">@correctAnswers</div>
+                <div class="score-total">из @blitzQuestions.Count</div>
+            </div>
+            
+            <div class="stats-grid">
+                <div class="stat-item">
+                    <span class="stat-value">@timeSpent с</span>
+                    <span class="stat-label">Время</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-value">@Math.Round((double)correctAnswers / blitzQuestions.Count * 100)%</span>
+                    <span class="stat-label">Точность</span>
+                </div>
+            </div>
+            
+            <div class="actions-stack">
+                <button class="btn btn-primary btn-block" @onclick="RestartGame">🔄 Ещё раз</button>
+                <div class="secondary-actions">
+                    <a href="/quizzes" class="btn btn-secondary btn-half">📚 Викторины</a>
+                    <a href="/" class="btn btn-outline-secondary btn-half">🏠 Домой</a>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<Question> blitzQuestions = new List<Question>();
+    private Question? currentQuestion;
+    private int currentQuestionIndex = 0;
+    private int selectedAnswerId = 0;
+    private int correctAnswers = 0;
+    private int totalQuestionsAvailable = 0;
+    
+    private bool gameStarted = false;
+    private bool gameFinished = false;
+    
+    private int timeLeft = 60;
+    private int timeSpent = 0;
+    private CancellationTokenSource? timerCts;
+    private DateTime startTime;
+
+    private int? currentUserId = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            var idClaim = user.FindFirst("Id");
+            if (idClaim != null && int.TryParse(idClaim.Value, out int id))
+            {
+                currentUserId = id;
+            }
+        }
+
+        var allQuestions = await QuizService.GetAllQuestionsAsync(currentUserId);
+        totalQuestionsAvailable = allQuestions.Count;
+    }
+
+    private HashSet<int> sessionSeenQuestions = new HashSet<int>();
+
+    private async Task StartGame()
+    {
+        var allQuestions = await QuizService.GetAllQuestionsAsync(currentUserId);
+        
+        // Filter only questions with answers
+        var validQuestions = allQuestions.Where(q => q.Answers != null && q.Answers.Any()).ToList();
+        
+        if (validQuestions.Count < 10) return;
+
+        // Try to pick unseen questions first, but always aim for 10
+        var unseenQuestions = validQuestions.Where(q => !sessionSeenQuestions.Contains(q.Id)).ToList();
+        
+        List<Question> selectedQuestions;
+
+        if (unseenQuestions.Count >= 10)
+        {
+            selectedQuestions = unseenQuestions.OrderBy(x => Guid.NewGuid()).Take(10).ToList();
+        }
+        else
+        {
+            // Reset session seen questions if we don't have enough unseen ones
+            sessionSeenQuestions.Clear();
+            selectedQuestions = validQuestions.OrderBy(x => Guid.NewGuid()).Take(10).ToList();
+        }
+
+        // Shuffle answers for each selected question
+        foreach (var q in selectedQuestions)
+        {
+            if (q.Answers != null)
+            {
+                q.Answers = q.Answers.OrderBy(x => Guid.NewGuid()).ToList();
+            }
+        }
+
+        blitzQuestions = selectedQuestions;
+
+        // Mark selected as seen
+        foreach(var q in blitzQuestions)
+        {
+            sessionSeenQuestions.Add(q.Id);
+        }
+        
+        currentQuestion = blitzQuestions[0];
+        currentQuestionIndex = 0;
+        correctAnswers = 0;
+        selectedAnswerId = 0;
+        gameStarted = true;
+        gameFinished = false;
+        timeLeft = 60;
+        startTime = DateTime.Now;
+        
+        StartTimer();
+    }
+
+    private void StartTimer()
+    {
+        timerCts?.Cancel();
+        timerCts = new CancellationTokenSource();
+        
+        _ = Task.Run(async () =>
+        {
+            while (!timerCts.Token.IsCancellationRequested && timeLeft > 0 && !gameFinished)
+            {
+                try
+                {
+                    await Task.Delay(1000, timerCts.Token);
+                    if (!timerCts.Token.IsCancellationRequested)
+                    {
+                        timeLeft--;
+                        await InvokeAsync(StateHasChanged);
+                        
+                        if (timeLeft <= 0)
+                        {
+                            await InvokeAsync(FinishGame);
+                        }
+                    }
+                }
+                catch (TaskCanceledException)
+                {
+                    break;
+                }
+            }
+        });
+    }
+
+    private async Task SelectAndSubmit(int answerId)
+    {
+        if (gameFinished) return;
+        
+        selectedAnswerId = answerId;
+        
+        var selectedAnswer = currentQuestion?.Answers.FirstOrDefault(a => a.Id == answerId);
+        if (selectedAnswer?.IsCorrect == true)
+        {
+            correctAnswers++;
+        }
+        
+        currentQuestionIndex++;
+        
+        if (currentQuestionIndex < blitzQuestions.Count)
+        {
+            currentQuestion = blitzQuestions[currentQuestionIndex];
+            selectedAnswerId = 0;
+            StateHasChanged();
+        }
+        else
+        {
+            await FinishGame();
+        }
+    }
+
+    private Task FinishGame()
+    {
+        timerCts?.Cancel();
+        gameFinished = true;
+        gameStarted = false;
+        timeSpent = 60 - timeLeft;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private async Task RestartGame()
+    {
+        gameFinished = false;
+        gameStarted = false;
+        await StartGame();
+    }
+
+    public void Dispose()
+    {
+        timerCts?.Cancel();
+        timerCts?.Dispose();
+    }
+}
+
+<style>
+    .blitz-container {
+        max-width: 600px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        display: flex;
+        justify-content: center;
+        min-height: 60vh;
+        align-items: center;
+    }
+    
+    .blitz-card {
+        background: white;
+        border-radius: 20px;
+        padding: 2.5rem; /* ~40px = ~1cm */
+        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        width: 100%;
+        text-align: center;
+        border: 1px solid #f1f5f9;
+        position: relative;
+    }
+
+    .blitz-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 1.25rem; /* Space between buttons */
+        margin-top: 1rem;
+    }
+    
+    .icon-header {
+        font-size: 3.5rem;
+        margin-bottom: 0.5rem;
+    }
+    
+    .description {
+        color: #64748b;
+        font-size: 1.1rem;
+        margin-bottom: 2rem;
+    }
+    
+    .rules-list {
+        background: #f8fafc;
+        border-radius: 12px;
+        padding: 1.5rem;
+        margin-bottom: 2rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+    
+    .rule-item {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        font-weight: 500;
+        color: #334155;
+    }
+    
+    .btn-block {
+        display: block;
+        width: 100%;
+        margin-bottom: 0px; /* Reset margin, rely on gap */
+        padding: 1rem; /* Increase padding for comfort */
+    }
+    
+    .btn-disabled {
+        background: #cbd5e1;
+        border-color: #cbd5e1;
+        color: #64748b;
+        cursor: not-allowed;
+        opacity: 0.7;
+    }
+    
+    .btn-link {
+        background: transparent;
+        border: none;
+        color: #64748b;
+        text-decoration: underline;
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+    }
+    
+    .btn-link:hover {
+        color: var(--primary-color);
+        background: transparent;
+    }
+    
+    .game-layout {
+        width: 100%;
+        max-width: 700px;
+    }
+    
+    .game-header {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        margin-bottom: 2rem;
+        background: white;
+        padding: 1rem 1.5rem;
+        border-radius: 16px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+    }
+    
+    .progress-container {
+        flex: 1;
+    }
+    
+    .progress-text {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 0.5rem;
+        font-weight: 600;
+        font-size: 0.9rem;
+    }
+    
+    .progress-bar-track {
+        height: 8px;
+        background: #f1f5f9;
+        border-radius: 4px;
+        overflow: hidden;
+    }
+    
+    .progress-bar-fill {
+        height: 100%;
+        background: var(--primary-color);
+        border-radius: 4px;
+        transition: width 0.3s ease;
+    }
+    
+    .timer-badge {
+        background: #f1f5f9;
+        padding: 0.5rem 1rem;
+        border-radius: 12px;
+        font-weight: 700;
+        font-size: 1.25rem;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        color: var(--heading-color);
+    }
+    
+    .timer-danger {
+        background: #fef2f2;
+        color: #ef4444;
+        animation: pulse 1s infinite;
+    }
+    
+    .question-card {
+        background: white;
+        border-radius: 20px;
+        padding: 2.5rem;
+        box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+    }
+    
+    .question-title {
+        font-size: 1.5rem;
+        text-align: center;
+        margin-bottom: 2rem;
+        line-height: 1.4;
+    }
+    
+    .answers-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+    }
+    
+    .answer-btn {
+        padding: 1.25rem;
+        background: white;
+        border: 2px solid #e2e8f0;
+        border-radius: 12px;
+        font-size: 1rem;
+        font-weight: 500;
+        color: #475569;
+        cursor: pointer;
+        transition: all 0.2s;
+        text-align: left;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+    }
+    
+    .answer-btn:hover {
+        border-color: var(--primary-color);
+        background: #f8fafc;
+        transform: translateY(-2px);
+    }
+    
+    .answer-marker {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: 2px solid #cbd5e1;
+    }
+    
+    .answer-btn:hover .answer-marker {
+        border-color: var(--primary-color);
+        background: var(--primary-color);
+    }
+    
+    .score-circle {
+        width: 120px;
+        height: 120px;
+        border-radius: 50%;
+        background: var(--primary-color);
+        color: white;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 2rem;
+        box-shadow: 0 10px 15px -3px rgba(99, 102, 241, 0.3);
+    }
+    
+    .score-number {
+        font-size: 3rem;
+        font-weight: 800;
+        line-height: 1;
+    }
+    
+    .score-total {
+        font-size: 0.9rem;
+        opacity: 0.9;
+    }
+    
+    .stats-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+        margin-bottom: 2rem;
+    }
+    
+    .stat-item {
+        background: #f8fafc;
+        padding: 1rem;
+        border-radius: 12px;
+    }
+    
+    .stat-value {
+        display: block;
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: var(--heading-color);
+    }
+    
+    .stat-label {
+        font-size: 0.85rem;
+        color: #64748b;
+    }
+    
+    .actions-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+
+    .secondary-actions {
+        display: flex;
+        gap: 0.75rem;
+    }
+    
+    .btn-half {
+        flex: 1;
+        text-align: center;
+        justify-content: center;
+    }
+    
+    @@media (max-width: 640px) {
+        .answers-grid {
+            grid-template-columns: 1fr;
+        }
+        
+        .game-header {
+            flex-direction: column;
+            gap: 1rem;
+            align-items: stretch;
+        }
+        
+        .timer-badge {
+            justify-content: center;
+        }
+    }
+    
+    @@keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.6; }
+    }
+</style>

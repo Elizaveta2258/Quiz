@@ -1,0 +1,487 @@
+@page "/create-quiz"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using Web.Models
+@inject IQuizService QuizService
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Создать викторину | QuizTrainer</PageTitle>
+
+<div class="page-header">
+    <h1>Создание новой викторины</h1>
+    <a href="/quizzes" class="btn btn-secondary">← К списку</a>
+</div>
+
+<div class="create-container">
+    @if (!quizSaved)
+    {
+        <div class="quiz-info-card card">
+            <h2>Шаг 1: Информация о викторине</h2>
+            <EditForm Model="quiz" OnValidSubmit="SaveQuizInfo">
+                <DataAnnotationsValidator />
+                
+                <div class="form-group">
+                    <label for="title">Название *</label>
+                    <InputText id="title" class="form-control" @bind-Value="quiz.Title" placeholder="Например: Основы C#" />
+                    <ValidationMessage For="@(() => quiz.Title)" />
+                </div>
+
+                <div class="form-group">
+                    <label for="description">Описание</label>
+                    <InputTextArea id="description" class="form-control" @bind-Value="quiz.Description" rows="3" placeholder="Краткое описание викторины..." />
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Далее: Добавить вопросы →</button>
+                </div>
+            </EditForm>
+        </div>
+    }
+    else
+    {
+        <div class="questions-section">
+            <div class="section-header">
+                <h2>Шаг 2: Вопросы для "@quiz.Title"</h2>
+            </div>
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <div class="error-banner">
+                    <span class="error-icon">⚠️</span>
+                    <span class="error-text">@errorMessage</span>
+                </div>
+            }
+
+            <div class="questions-list">
+                @for (int i = 0; i < questionViewModels.Count; i++)
+                {
+                    var index = i;
+                    var vm = questionViewModels[i];
+                    
+                    <div class="question-card card" id="@($"question-{i}")">
+                        <div class="question-header">
+                            <h3>Вопрос @(i + 1)</h3>
+                            <button type="button" class="btn btn-danger btn-sm" @onclick="() => RemoveQuestion(index)">Удалить</button>
+                        </div>
+                        
+                        @if (!string.IsNullOrEmpty(vm.ValidationErrorMessage))
+                        {
+                            <div class="question-error-banner">
+                                @vm.ValidationErrorMessage
+                            </div>
+                        }
+                        
+                        <div class="form-group">
+                            <label>Текст вопроса *</label>
+                            <InputText class="form-control" @bind-Value="vm.Text" placeholder="Введите сам вопрос..." />
+                        </div>
+                        
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="form-group">
+                                    <label class="label-correct">Правильный ответ *</label>
+                                    <InputText class="form-control input-correct" @bind-Value="vm.CorrectAnswer" placeholder="Точный текст правильного ответа" />
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="form-group">
+                                    <label>Варианты ответов (неверные)</label>
+                                    <InputTextArea class="form-control" @bind-Value="vm.IncorrectAnswers" rows="3" placeholder="Введите варианты ответов, каждый с новой строки" />
+                                    <small class="text-muted">Каждый неверный ответ с новой строки</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            @if (questionViewModels.Count == 0)
+            {
+                <div class="empty-questions">
+                    <p>Пока нет вопросов. Добавьте первый!</p>
+                </div>
+            }
+
+            <div class="action-bar header-sticky">
+                <span class="questions-count">Вопросов: @questionViewModels.Count</span>
+                <div class="action-buttons">
+                    <button type="button" class="btn btn-outline-primary" @onclick="FinishQuiz" disabled="@isSubmitting">
+                        @if (isSubmitting) { <span>⏳</span> } Завершить
+                    </button>
+                    <button type="button" class="btn btn-success" @onclick="SaveCurrentQuestion">Сохранить</button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private string? errorMessage;
+    private Quiz quiz = new Quiz();
+    private List<QuestionViewModel> questionViewModels = new List<QuestionViewModel>();
+    private bool quizSaved = false;
+
+    private async Task SaveQuizInfo()
+    {
+        if (string.IsNullOrWhiteSpace(quiz.Title)) return;
+        
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        
+        if (user.Identity.IsAuthenticated)
+        {
+            var idClaim = user.FindFirst("Id");
+            if (idClaim != null && int.TryParse(idClaim.Value, out int id))
+            {
+                quiz.UserId = id;
+            }
+        }
+        
+        // Save initial quiz to get ID
+        var quizId = await QuizService.CreateQuizAsync(quiz);
+        quiz.Id = quizId;
+        quizSaved = true;
+        
+        // Add one empty question to start
+        if (questionViewModels.Count == 0)
+        {
+            await AddEmptyQuestion();
+        }
+    }
+
+    private async Task AddEmptyQuestion()
+    {
+        questionViewModels.Add(new QuestionViewModel 
+        { 
+            Order = questionViewModels.Count + 1 
+        });
+        
+        StateHasChanged();
+        
+        // Scroll to new question
+        await Task.Delay(50);
+        await JSRuntime.InvokeVoidAsync("scrollToElement", $"question-{questionViewModels.Count - 1}");
+    }
+
+    private void RemoveQuestion(int index)
+    {
+        if (index >= 0 && index < questionViewModels.Count)
+        {
+            var vm = questionViewModels[index];
+            if (vm.Id > 0)
+            {
+               _ = QuizService.DeleteQuestionAsync(vm.Id);
+            }
+
+            questionViewModels.RemoveAt(index);
+            // Reorder
+            for (int i = 0; i < questionViewModels.Count; i++)
+            {
+                questionViewModels[i].Order = i + 1;
+            }
+        }
+    }
+
+    private async Task SaveCurrentQuestion()
+    {
+        if (!quizSaved) return;
+
+        // Get the last question (current active one)
+        var currentVM = questionViewModels.LastOrDefault();
+        if (currentVM == null) return;
+
+        // Validate
+        if (string.IsNullOrWhiteSpace(currentVM.Text) || 
+            string.IsNullOrWhiteSpace(currentVM.CorrectAnswer) || 
+            string.IsNullOrWhiteSpace(currentVM.IncorrectAnswers))
+        {
+            errorMessage = "Пожалуйста, заполните все поля: текст вопроса, правильный ответ и хотя бы один неправильный вариант.";
+            currentVM.ValidationErrorMessage = "Заполните все поля (текст, правильный ответ, варианты) перед сохранением.";
+            StateHasChanged();
+            return;
+        }
+
+        currentVM.ValidationErrorMessage = null;
+        errorMessage = null;
+
+        // Save if not already saved (or update if needed, but simplified flow implies Save New)
+        // If Id is 0, it's new.
+        var question = currentVM.ToEntity(quiz.Id);
+        
+        if (currentVM.Id == 0)
+        {
+            var id = await QuizService.CreateQuestionAsync(question);
+            currentVM.Id = id;
+        }
+        else 
+        {
+            // If it already has an ID, maybe update it?
+            await QuizService.UpdateQuestionAsync(question);
+        }
+
+        // Add new blank question for the next input
+        await AddEmptyQuestion();
+    }
+
+    private bool isSubmitting = false;
+
+    private async Task FinishQuiz()
+    {
+        if (isSubmitting) return;
+        errorMessage = null;
+
+        // 1. Validation
+        // Filter out completely empty questions first
+        var hasAnyInput = questionViewModels.Any(q => !string.IsNullOrWhiteSpace(q.Text) || 
+                                                     !string.IsNullOrWhiteSpace(q.CorrectAnswer) || 
+                                                     !string.IsNullOrWhiteSpace(q.IncorrectAnswers));
+
+        if (!hasAnyInput)
+        {
+            errorMessage = "Пожалуйста, добавьте хотя бы один заполненный вопрос.";
+            StateHasChanged();
+            return;
+        }
+
+        bool hasValidationErrors = false;
+
+        foreach (var vm in questionViewModels)
+        { 
+            vm.ValidationErrorMessage = null;
+            // If any part of the question is started, all parts must be filled or if it's considered filled
+            bool isStarted = !string.IsNullOrWhiteSpace(vm.Text) || 
+                             !string.IsNullOrWhiteSpace(vm.CorrectAnswer) || 
+                             !string.IsNullOrWhiteSpace(vm.IncorrectAnswers);
+            
+            if (isStarted)
+            {
+                if (string.IsNullOrWhiteSpace(vm.Text) || 
+                    string.IsNullOrWhiteSpace(vm.CorrectAnswer) || 
+                    string.IsNullOrWhiteSpace(vm.IncorrectAnswers))
+                {
+                    vm.ValidationErrorMessage = "Заполните все поля (текст, правильный ответ, варианты).";
+                    hasValidationErrors = true;
+                }
+            }
+        }
+        
+        if (hasValidationErrors)
+        {
+            errorMessage = "В вопросах есть ошибки. Проверьте выделенные карточки.";
+            StateHasChanged();
+            return;
+        }
+
+        isSubmitting = true;
+        StateHasChanged();
+
+        try
+        { 
+            // 2. Save questions
+            foreach (var vm in questionViewModels.Where(v => !string.IsNullOrWhiteSpace(v.Text)))
+            {
+                var question = vm.ToEntity(quiz.Id);
+                if (vm.Id == 0)
+                {
+                    vm.Id = await QuizService.CreateQuestionAsync(question);
+                }
+                else
+                {
+                    await QuizService.UpdateQuestionAsync(question);
+                }
+            }
+
+            // 3. Navigate
+            Navigation.NavigateTo("/quizzes");
+        }
+        catch (Exception ex)
+        { 
+            errorMessage = $"Ошибка при сохранении: {ex.Message}";
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+}
+
+<style>
+    .error-banner {
+        background: #fff1f2;
+        border: 2px solid #f43f5e;
+        color: #e11d48;
+        padding: 1rem 1.5rem;
+        border-radius: 12px;
+        margin-bottom: 2rem;
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        animation: slideDown 0.3s ease-out;
+        box-shadow: 0 4px 6px -1px rgba(244, 63, 94, 0.1);
+    }
+
+    .error-icon {
+        font-size: 1.5rem;
+    }
+
+    .error-text {
+        font-weight: 700;
+        font-size: 1.05rem;
+    }
+
+    @@keyframes slideDown {
+        from { transform: translateY(-10px); opacity: 0; }
+        to { transform: translateY(0); opacity: 1; }
+    }
+
+    .create-container {
+        max-width: 800px;
+        margin: 0 auto;
+        padding-bottom: 100px;
+    }
+    
+    .page-header {
+        margin-bottom: 2rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+    
+    .card {
+        background: white;
+        border-radius: var(--radius);
+        padding: 2rem;
+        box-shadow: var(--shadow-md);
+        margin-bottom: 1.5rem;
+    }
+    
+    .form-group {
+        margin-bottom: 1.25rem;
+    }
+    
+    .form-group label {
+        display: block;
+        margin-bottom: 0.5rem;
+        font-weight: 600;
+        color: var(--heading-color);
+    }
+    
+    .label-correct {
+        color: var(--secondary-color) !important;
+    }
+    
+    .input-correct {
+        border-color: #bbf7d0 !important;
+        background-color: #f0fdf4 !important;
+    }
+    
+    .input-correct:focus {
+        border-color: var(--secondary-color) !important;
+        box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2) !important;
+    }
+    
+    .question-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 1rem;
+        padding-bottom: 0.5rem;
+        border-bottom: 1px solid #f1f5f9;
+    }
+    
+    .question-header h3 {
+        margin: 0;
+        font-size: 1.1rem;
+        color: #475569;
+    }
+    
+    .empty-questions {
+        text-align: center;
+        padding: 3rem;
+        border: 2px dashed #cbd5e1;
+        border-radius: var(--radius);
+        margin-bottom: 2rem;
+        color: #64748b;
+    }
+    
+    .action-bar {
+        position: fixed;
+        bottom: 2rem;
+        left: 50%;
+        transform: translateX(-50%);
+        background: white;
+        padding: 1rem 2rem;
+        border-radius: 50px;
+        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        display: flex;
+        gap: 2rem;
+        align-items: center;
+        border: 1px solid #e2e8f0;
+        z-index: 1000;
+        min-width: 400px;
+        justify-content: space-between;
+    }
+    
+    .action-buttons {
+        display: flex;
+        gap: 1rem;
+    }
+    
+    .row {
+        display: flex;
+        gap: 1.5rem;
+    }
+    
+    .col-md-6 {
+        flex: 1;
+    }
+    
+    @@media (max-width: 768px) {
+        .row {
+            flex-direction: column;
+            gap: 0;
+        }
+        
+        .action-bar {
+            width: 90%;
+            min-width: auto;
+            bottom: 1rem;
+            flex-direction: column;
+            padding: 1rem;
+            gap: 1rem;
+            border-radius: 20px;
+        }
+    }
+    
+    .text-muted {
+        font-size: 0.8rem;
+        color: #94a3b8;
+    }
+    
+    .question-error-banner {
+        background: #fef2f2;
+        color: #ef4444;
+        padding: 0.75rem;
+        border-radius: 8px;
+        margin-bottom: 1rem;
+        border: 1px solid #fecaca;
+        font-weight: 600;
+        font-size: 0.9rem;
+        display: flex;
+        align-items: center;
+    }
+    
+    .question-error-banner::before {
+        content: "⚠️";
+        margin-right: 0.5rem;
+    }
+</style>
+
+<script>
+    window.scrollToElement = (elementId) => {
+        const element = document.getElementById(elementId);
+        if (element) {
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+</script>

@@ -1,0 +1,240 @@
+@page "/login"
+@inject Web.Services.AuthService AuthService
+@inject Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavManager
+@using Web.Auth
+@using System.Security.Claims
+
+<div class="auth-wrapper">
+    <div class="auth-card">
+        <div class="auth-header">
+            <div class="auth-icon">🔐</div>
+            <h2>С возвращением!</h2>
+            <p>Войдите, чтобы продолжить обучение</p>
+        </div>
+
+        @if (!string.IsNullOrEmpty(ErrorMessage))
+        {
+            <div class="error-banner">
+                <span class="error-icon">⚠️</span>
+                <span>@ErrorMessage</span>
+            </div>
+        }
+
+        <div class="form-group">
+            <label>Имя пользователя</label>
+            <div class="input-wrapper">
+                <span class="input-icon">👤</span>
+                <input @bind="Username" placeholder="Введите логин" class="form-control" />
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label>Пароль</label>
+            <div class="input-wrapper">
+                <span class="input-icon">🔑</span>
+                <input type="password" @bind="Password" placeholder="Введите пароль" class="form-control" />
+            </div>
+        </div>
+
+        <button class="btn-auth" @onclick="HandleLogin">
+            Войти в систему
+            <span class="btn-arrow">→</span>
+        </button>
+
+        <div class="auth-footer">
+            <p>Нет аккаунта? <a href="register">Создать бесплатно</a></p>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string Username;
+    private string Password;
+    private string ErrorMessage;
+
+    private async Task HandleLogin()
+    {
+        ErrorMessage = null;
+        
+        if (string.IsNullOrWhiteSpace(Username) || string.IsNullOrWhiteSpace(Password))
+        {
+            ErrorMessage = "Пожалуйста, заполните все поля.";
+            return;
+        }
+
+        var user = await AuthService.LoginAsync(Username, Password);
+        if (user != null)
+        {
+            var customAuthStateProvider = (CustomAuthenticationStateProvider)AuthStateProvider;
+            await customAuthStateProvider.UpdateAuthenticationState(new UserSession
+            {
+                Id = user.Id,
+                Username = user.Username,
+                Name = user.Name,
+                Role = user.Role
+            });
+
+            NavManager.NavigateTo("/", true);
+        }
+        else
+        {
+            ErrorMessage = "Неверный логин или пароль.";
+        }
+    }
+}
+
+<style>
+    .auth-wrapper {
+        min-height: 80vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .auth-card {
+        padding: 3rem;
+        width: 100%;
+        max-width: 450px;
+        animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .auth-header {
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+
+    .auth-icon {
+        font-size: 3rem;
+        margin-bottom: 1rem;
+    }
+
+    .auth-header h2 {
+        font-size: 1.75rem;
+        font-weight: 800;
+        color: #1e293b;
+        margin-bottom: 0.5rem;
+        letter-spacing: -0.025em;
+    }
+
+    .auth-header p {
+        color: #64748b;
+        font-size: 0.95rem;
+    }
+
+    .form-group {
+        margin-bottom: 1.5rem;
+    }
+
+    .form-group label {
+        display: block;
+        margin-bottom: 0.5rem;
+        font-weight: 600;
+        color: #475569;
+        font-size: 0.9rem;
+    }
+
+    .input-wrapper {
+        position: relative;
+    }
+
+    .input-icon {
+        position: absolute;
+        left: 1rem;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 1.1rem;
+        opacity: 0.5;
+        pointer-events: none;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 0.85rem 1rem 0.85rem 3rem;
+        border: 2px solid #e2e8f0;
+        border-radius: 12px;
+        font-size: 1rem;
+        transition: all 0.2s ease;
+        background: #f8fafc;
+        outline: none;
+    }
+
+    .form-control:focus {
+        border-color: #6366f1;
+        background: white;
+        box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
+    }
+
+    .btn-auth {
+        width: 100%;
+        padding: 1rem;
+        background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+        color: white;
+        border: none;
+        border-radius: 12px;
+        font-weight: 600;
+        font-size: 1.1rem;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 0.8rem;
+        margin-top: 2rem;
+        box-shadow: 0 4px 6px -1px rgba(79, 70, 229, 0.2);
+    }
+
+    .btn-auth:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 10px 15px -3px rgba(79, 70, 229, 0.3);
+    }
+
+    .btn-arrow {
+        transition: transform 0.2s;
+    }
+
+    .btn-auth:hover .btn-arrow {
+        transform: translateX(4px);
+    }
+
+    .auth-footer {
+        margin-top: 1.5rem;
+        text-align: center;
+        font-size: 0.95rem;
+        color: #64748b;
+    }
+
+    .auth-footer a {
+        color: #4f46e5;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .auth-footer a:hover {
+        text-decoration: underline;
+    }
+
+    .error-banner {
+        background: #fff1f2;
+        border: 1px solid #fda4af;
+        color: #be123c;
+        padding: 1rem;
+        border-radius: 12px;
+        margin-bottom: 2rem;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        font-size: 0.95rem;
+        font-weight: 500;
+    }
+
+    @@keyframes fadeInUp {
+        from { opacity: 0; transform: translateY(20px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+
+    @@keyframes bounce {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-5px); }
+    }
+</style>

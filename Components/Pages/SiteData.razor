@@ -1,0 +1,222 @@
+@page "/site-data"
+@attribute [Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@inject QuizContext DbContext
+@using Microsoft.EntityFrameworkCore
+@using Web.Data
+
+<PageTitle>Данные сайта | QuizTrainer</PageTitle>
+
+<div class="page-container">
+    <div class="page-header">
+        <div>
+            <h1>📊 Данные сайта</h1>
+            <p class="page-subtitle">Статистика пользователей и их викторин</p>
+        </div>
+    </div>
+
+    @if (usersData == null)
+    {
+        <div class="loading-state">
+            <div class="spinner"></div>
+            <p>Загрузка данных...</p>
+        </div>
+    }
+    else
+    {
+        <div class="stats-container">
+            <div class="stat-card">
+                <span class="stat-value">@usersData.Count</span>
+                <span class="stat-label">Всего пользователей</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-value">@usersData.Sum(u => u.QuizCount)</span>
+                <span class="stat-label">Всего викторин</span>
+            </div>
+        </div>
+
+        <div class="table-container">
+            <table class="admin-table">
+                <thead>
+                    <tr>
+                        <th>Имя пользователя</th>
+                        <th>Количество викторин</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in usersData)
+                    {
+                        <tr>
+                            <td>
+                                <div class="user-info">
+                                    <span class="user-icon">👤</span>
+                                    <span class="username">@user.Username</span>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="quiz-badge">@user.QuizCount</span>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    private List<UserDisplayData>? usersData;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Fetch all users (except admins) and their quiz counts
+        usersData = await DbContext.Users
+            .Where(u => u.Role != "Admin")
+            .Select(u => new UserDisplayData
+            {
+                Username = u.Username,
+                QuizCount = u.Quizzes.Count(q => q.IsActive)
+            })
+            .OrderByDescending(u => u.QuizCount)
+            .ToListAsync();
+    }
+
+    public class UserDisplayData
+    {
+        public string Username { get; set; } = string.Empty;
+        public int QuizCount { get; set; }
+    }
+}
+
+<style>
+    .page-container {
+        max-width: 1000px;
+        margin: 0 auto;
+        padding: 1rem;
+    }
+
+    .page-header {
+        margin-bottom: 2rem;
+    }
+
+    .page-subtitle {
+        color: #64748b;
+        margin-top: 0.5rem;
+    }
+
+    .stats-container {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 1.5rem;
+        margin-bottom: 2rem;
+    }
+
+    .stat-card {
+        background: white;
+        padding: 1.5rem;
+        border-radius: 12px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        border: 1px solid #f1f5f9;
+    }
+
+    .stat-value {
+        font-size: 2rem;
+        font-weight: 700;
+        color: #6366f1;
+    }
+
+    .stat-label {
+        font-size: 0.875rem;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-top: 0.5rem;
+    }
+
+    .table-container {
+        background: white;
+        border-radius: 12px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        overflow: hidden;
+        border: 1px solid #f1f5f9;
+    }
+
+    .admin-table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+    }
+
+    .admin-table th {
+        background: #f8fafc;
+        padding: 1rem 1.5rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: #64748b;
+        border-bottom: 2px solid #f1f5f9;
+    }
+
+    .admin-table td {
+        padding: 1rem 1.5rem;
+        border-bottom: 1px solid #f1f5f9;
+        vertical-align: middle;
+    }
+
+    .admin-table tr:last-child td {
+        border-bottom: none;
+    }
+
+    .admin-table tr:hover {
+        background-color: #f8fafc;
+    }
+
+    .user-info {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+    }
+
+    .user-icon {
+        font-size: 1.25rem;
+        opacity: 0.7;
+    }
+
+    .username {
+        font-weight: 500;
+        color: #1e293b;
+    }
+
+    .quiz-badge {
+        display: inline-block;
+        background: #e0e7ff;
+        color: #4338ca;
+        padding: 0.25rem 0.75rem;
+        border-radius: 9999px;
+        font-size: 0.875rem;
+        font-weight: 600;
+    }
+
+    .loading-state {
+        text-align: center;
+        padding: 4rem;
+        color: #64748b;
+    }
+
+    .spinner {
+        width: 40px;
+        height: 40px;
+        border: 4px solid #f3f3f3;
+        border-top: 4px solid #6366f1;
+        border-radius: 50%;
+        margin: 0 auto 1rem;
+        animation: spin 1s linear infinite;
+    }
+
+    @@keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+</style>

@@ -1,0 +1,176 @@
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+@using Web.Auth
+
+<div class="top-row">
+    <div class="navbar-brand">
+        <a class="nav-link" href="">QuizTrainer</a>
+    </div>
+    <button title="Navigation" class="navbar-toggler" @onclick="ToggleNavMenu">
+        <span class="navbar-toggler-icon"></span>
+    </button>
+</div>
+
+@* ... nav block ... *@
+
+@code {
+    private bool collapseNavMenu = true;
+
+    private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
+
+    private void ToggleNavMenu()
+    {
+        collapseNavMenu = !collapseNavMenu;
+    }
+
+    private async Task Logout()
+    {
+        var customAuthStateProvider = (CustomAuthenticationStateProvider)AuthStateProvider;
+        await customAuthStateProvider.UpdateAuthenticationState(null);
+        Navigation.NavigateTo("/", true);
+    }
+}
+
+<nav class="nav-menu @NavMenuCssClass" @onclick:stopPropagation>
+    <ul class="nav flex-column">
+        <AuthorizeView>
+            <Authorized>
+                <li class="nav-item px-3">
+                    <NavLink class="nav-link" href="" Match="@(NavLinkMatch.All)">
+                        <span class="oi oi-home" aria-hidden="true"></span> Главная
+                    </NavLink>
+                </li>
+                @if (!context.User.IsInRole("Admin"))
+                {
+                    <li class="nav-item px-3">
+                        <NavLink class="nav-link" href="blitz" Match="@(NavLinkMatch.All)">
+                            <span class="oi oi-bolt" aria-hidden="true"></span> ⚡ Блиц-опрос
+                        </NavLink>
+                    </li>
+                }
+                <li class="nav-item px-3">
+                    <NavLink class="nav-link" href="quizzes" Match="@(NavLinkMatch.All)">
+                        <span class="oi oi-list-rich" aria-hidden="true"></span> Викторины
+                    </NavLink>
+                </li>
+                @if (!context.User.IsInRole("Admin"))
+                {
+                    <li class="nav-item px-3">
+                        <NavLink class="nav-link" href="create-quiz" Match="@(NavLinkMatch.All)">
+                            <span class="oi oi-plus" aria-hidden="true"></span> Создать
+                        </NavLink>
+                    </li>
+                }
+                
+                <li class="nav-item px-3 mt-3 pt-3 border-top border-white-50">
+                    <AuthorizeView Roles="Admin" Context="adminContext">
+                        <Authorized>
+                            <NavLink class="nav-link" href="site-data">
+                                <span style="display:inline-block; width: 2rem; text-align: center; font-size: 1.2rem;">📊</span> Данные сайта
+                            </NavLink>
+                        </Authorized>
+                        <NotAuthorized>
+                            <NavLink class="nav-link" href="profile">
+                                <span style="display:inline-block; width: 2rem; text-align: center; font-size: 1.2rem;">👤</span> @context.User.Identity?.Name
+                            </NavLink>
+                        </NotAuthorized>
+                    </AuthorizeView>
+                </li>
+                <li class="nav-item px-3">
+                    <div class="nav-link" @onclick="Logout" style="cursor: pointer;">
+                        <span class="oi oi-account-logout" aria-hidden="true"></span> Выйти
+                    </div>
+                </li>
+            </Authorized>
+            <NotAuthorized>
+                <li class="nav-item px-3 mt-3 pt-3 border-top border-white-50">
+                    <NavLink class="nav-link" href="login">
+                        <span class="oi oi-account-login" aria-hidden="true"></span> Войти
+                    </NavLink>
+                </li>
+                <li class="nav-item px-3">
+                    <NavLink class="nav-link" href="register">
+                        <span class="oi oi-person" aria-hidden="true"></span> Регистрация
+                    </NavLink>
+                </li>
+            </NotAuthorized>
+        </AuthorizeView>
+    </ul>
+</nav>
+
+
+
+<style scoped>
+    .top-row {
+        height: 3.5rem;
+        display: flex;
+        align-items: center;
+    }
+
+    .navbar-toggler {
+        background: none;
+        border: none;
+        padding: 0.25rem 0.5rem;
+        outline: none !important;
+        box-shadow: none !important;
+    }
+
+    .navbar-toggler:focus {
+        outline: none !important;
+        box-shadow: none !important;
+    }
+
+    .navbar-toggler-icon {
+        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3e%3cpath stroke='white' stroke-linecap='round' stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/%3e%3c/svg%3e");
+    }
+
+    .nav-menu {
+        flex-direction: column;
+        width: 100%;
+    }
+
+    .nav-item {
+        font-size: 0.95rem;
+        padding-bottom: 0.5rem;
+    }
+
+    .nav-item:first-of-type {
+        padding-top: 1rem;
+    }
+
+    .nav-item:last-of-type {
+        padding-bottom: 1rem;
+    }
+
+    .nav-item ::deep .nav-link {
+        color: #94a3b8;
+        background: transparent !important;
+        border: none !important;
+        border-radius: 8px;
+        height: 3rem;
+        display: flex;
+        align-items: center;
+        line-height: 3rem;
+        width: 100%;
+        transition: all 0.2s ease;
+        cursor: pointer;
+    }
+
+    .nav-item ::deep .nav-link.active {
+        background-color: #6366f1; /* var(--primary-color) but scoped css doesn't always read root? It should. */
+        color: white;
+        box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+    }
+
+    .nav-item ::deep .nav-link:hover {
+        background-color: rgba(255,255,255,0.05);
+        color: white;
+    }
+
+    .nav-item ::deep .nav-link > .oi {
+        width: 2rem;
+        font-size: 1.1rem;
+        vertical-align: text-top;
+        top: -2px;
+    }
+</style>

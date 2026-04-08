@@ -1,0 +1,646 @@
+@page "/take-quiz/{QuizId:int}"
+@rendermode InteractiveServer
+@inject IQuizService QuizService
+@inject NavigationManager Navigation
+@inject Web.Data.QuizContext _context
+@inject Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider AuthStateProvider
+@using System.Security.Claims
+@implements IDisposable
+
+<PageTitle>@(quiz?.Title ?? "Викторина") | QuizTrainer</PageTitle>
+
+@if (isLoading)
+{
+    <div class="loading-state">
+        <p>Загрузка викторины...</p>
+    </div>
+}
+else if (quiz == null || questions.Count == 0)
+{
+    
+    <div class="error-state">
+        <h2>Викторина не найдена</h2>
+        <p>Возможно, эта викторина была удалена или в ней нет вопросов.</p>
+        <a href="/quizzes" class="btn btn-primary">← К списку викторин</a>
+    </div>
+}
+else if (quizFinished)
+{
+    <div class="results-container">
+        <div class="results-card card">
+            <div class="results-icon">
+                @if ((double)correctAnswers / questions.Count >= 0.8)
+                {
+                    <span>🏆</span>
+                }
+                else if ((double)correctAnswers / questions.Count >= 0.5)
+                {
+                    <span>👍</span>
+                }
+                else
+                {
+                    <span>💪</span>
+                }
+            </div>
+            
+            <h1>Результаты</h1>
+            <h2>@quiz.Title</h2>
+            
+            <div class="score-display">
+                <span class="score">@correctAnswers</span>
+                <span class="score-divider">/</span>
+                <span class="score-total">@questions.Count</span>
+            </div>
+            
+            <div class="stats-row">
+                <div class="stat">
+                    <span class="stat-value">@elapsedTime</span>
+                    <span class="stat-label">Время</span>
+                </div>
+                <div class="stat">
+                    <span class="stat-value">@Math.Round((double)correctAnswers / questions.Count * 100)%</span>
+                    <span class="stat-label">Точность</span>
+                </div>
+            </div>
+            
+            <div class="results-actions">
+                <button class="btn btn-primary" @onclick="RestartQuiz">🔄 Пройти снова</button>
+                <button class="btn btn-danger-soft" @onclick="() => showReview = !showReview">
+                    @(showReview ? "Скрыть ошибки" : "👀 Посмотреть ошибки")
+                </button>
+                <a href="/quizzes" class="btn btn-secondary">📚 Все викторины</a>
+                <a href="/blitz" class="btn btn-outline-primary">⚡ Блиц-опрос</a>
+            </div>
+            
+            @if (showReview)
+            {
+                <div class="review-section">
+                    <h3>Разбор ошибок</h3>
+                    @foreach (var answer in userAnswersHistory)
+                    {
+                        <div class="review-card @(answer.IsCorrect ? "review-correct" : "review-incorrect")">
+                            <h4>@answer.Question.Text</h4>
+                            <div class="review-answers">
+                                @foreach (var option in answer.Question.Answers)
+                                {
+                                    var isSelected = option.Id == answer.SelectedAnswerId;
+                                    var isCorrect = option.IsCorrect;
+                                    
+                                    <div class="review-option @(isCorrect ? "opt-correct" : "") @(isSelected && !isCorrect ? "opt-wrong" : "") @(isSelected ? "opt-selected" : "")">
+                                        @option.Text 
+                                        @if (isCorrect) { <span>✅</span> }
+                                        @if (isSelected && !isCorrect) { <span>❌</span> }
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <div class="quiz-container">
+        <div class="quiz-header">
+            <div class="quiz-info">
+                <a href="/quizzes" class="back-link">← Назад</a>
+                <h1>@quiz.Title</h1>
+            </div>
+            <div class="quiz-progress">
+                <span class="progress-text">Вопрос @(currentQuestionIndex + 1) из @questions.Count</span>
+                <div class="progress-bar">
+                    <div class="progress-fill" style="width: @((currentQuestionIndex + 1) * 100 / questions.Count)%"></div>
+                </div>
+            </div>
+            <!-- Timer removed -->
+        </div>
+
+        <div class="question-card card">
+            <h2 class="question-text">@currentQuestion.Text</h2>
+            
+            <div class="answers-list">
+                @for (int i = 0; i < currentQuestion.Answers.Count; i++)
+                {
+                    var answer = currentQuestion.Answers[i];
+                    var index = i;
+                    <button class="answer-option @(selectedAnswerId == answer.Id ? "selected" : "")"
+                            @onclick="() => SelectAnswer(answer.Id)">
+                        <span class="answer-letter">@((char)('A' + index))</span>
+                        <span class="answer-text">@answer.Text</span>
+                    </button>
+                }
+            </div>
+            
+            <div class="question-actions">
+                <button class="btn btn-primary btn-lg" 
+                        @onclick="SubmitAnswer" 
+                        disabled="@(selectedAnswerId == 0)">
+                    @if (currentQuestionIndex == questions.Count - 1)
+                    {
+                        <text>Завершить</text>
+                    }
+                    else
+                    {
+                        <text>Далее →</text>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int QuizId { get; set; }
+
+    private Quiz? quiz;
+    private List<Question> questions = new List<Question>();
+    private Question currentQuestion = new Question();
+    private int currentQuestionIndex = 0;
+    private int selectedAnswerId = 0;
+    private int correctAnswers = 0;
+    private bool quizFinished = false;
+    private bool isLoading = true;
+    
+    private string elapsedTime = "00:00";
+    private DateTime startTime;
+    
+    // Review Logic
+    private bool showReview = false;
+    private class UserAnswerInfo 
+    {
+        public Question Question { get; set; } = new();
+        public int SelectedAnswerId { get; set; }
+        public bool IsCorrect { get; set; }
+    }
+    private List<UserAnswerInfo> userAnswersHistory = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        isLoading = true;
+        
+        try
+        {
+            quiz = await QuizService.GetQuizByIdAsync(QuizId);
+            if (quiz != null)
+            {
+                questions = await QuizService.GetQuestionsByQuizIdAsync(QuizId);
+                
+                foreach (var question in questions)
+                {
+                    var answers = await QuizService.GetAnswersByQuestionIdAsync(question.Id);
+                    question.Answers = answers.OrderBy(a => Guid.NewGuid()).ToList();
+                }
+
+                if (questions.Any())
+                {
+                    currentQuestion = questions[0];
+                    startTime = DateTime.Now;
+                }
+            }
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    // Timer removed
+
+    private void SelectAnswer(int answerId)
+    {
+        selectedAnswerId = answerId;
+        StateHasChanged();
+    }
+
+    private async Task SubmitAnswer()
+    {
+        if (selectedAnswerId == 0) return;
+        
+        // Check answer
+        var selectedAnswer = currentQuestion.Answers.FirstOrDefault(a => a.Id == selectedAnswerId);
+        bool isCorrect = selectedAnswer?.IsCorrect == true;
+        
+        if (isCorrect)
+        {
+            correctAnswers++;
+        }
+        
+        // Record history
+        userAnswersHistory.Add(new UserAnswerInfo 
+        {
+            Question = currentQuestion,
+            SelectedAnswerId = selectedAnswerId,
+            IsCorrect = isCorrect
+        });
+        
+        await MoveToNext();
+    }
+
+    private async Task MoveToNext()
+    {
+        currentQuestionIndex++;
+        
+        if (currentQuestionIndex < questions.Count)
+        {
+            currentQuestion = questions[currentQuestionIndex];
+            selectedAnswerId = 0;
+        }
+        else
+        {
+            await FinishQuiz();
+        }
+        
+        StateHasChanged();
+    }
+
+    private async Task FinishQuiz()
+    {
+        quizFinished = true;
+        var elapsed = DateTime.Now - startTime;
+        elapsedTime = $"{(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}";
+
+        // Save result
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        var userIdClaim = user.FindFirst("Id");
+
+        if (userIdClaim != null)
+        {
+            var result = new Web.Data.UserQuizResult
+            {
+                UserId = userIdClaim.Value,
+                QuizId = QuizId,
+                Score = correctAnswers,
+                TotalQuestions = questions.Count,
+                CompletedDate = DateTime.Now
+            };
+
+            _context.UserQuizResults.Add(result);
+            await _context.SaveChangesAsync();
+        }
+
+        StateHasChanged();
+    }
+
+    private void RestartQuiz()
+    {
+        currentQuestionIndex = 0;
+        selectedAnswerId = 0;
+        correctAnswers = 0;
+        quizFinished = false;
+        
+        if (questions.Any())
+        {
+            // Reshuffle answers
+            foreach (var question in questions)
+            {
+                if (question.Answers != null)
+                {
+                    question.Answers = question.Answers.OrderBy(a => Guid.NewGuid()).ToList();
+                }
+            }
+
+            currentQuestion = questions[0];
+            startTime = DateTime.Now;
+            userAnswersHistory.Clear();
+            showReview = false;
+        }
+        
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+    }
+}
+
+<style>
+    .loading-state, .error-state {
+        text-align: center;
+        padding: 4rem 2rem;
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-md);
+    }
+    
+    .error-state h2 {
+        margin-bottom: 0.5rem;
+    }
+    
+    .error-state p {
+        color: #64748b;
+        margin-bottom: 2rem;
+    }
+
+    .quiz-container {
+        max-width: 800px;
+        margin: 0 auto;
+    }
+    
+    .quiz-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 2rem;
+        padding: 1.5rem;
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+        margin-bottom: 2rem;
+        flex-wrap: wrap;
+    }
+    
+    .quiz-info {
+        flex: 1;
+        min-width: 200px;
+    }
+    
+    .back-link {
+        color: #64748b;
+        font-size: 0.875rem;
+        text-decoration: none;
+    }
+    
+    .back-link:hover {
+        color: var(--primary-color);
+    }
+    
+    .quiz-info h1 {
+        margin: 0.25rem 0 0 0;
+        font-size: 1.25rem;
+    }
+    
+    .quiz-progress {
+        flex: 1;
+        min-width: 150px;
+    }
+    
+    .progress-text {
+        font-size: 0.875rem;
+        color: #64748b;
+        display: block;
+        margin-bottom: 0.5rem;
+    }
+    
+    .progress-bar {
+        height: 8px;
+        background: #e2e8f0;
+        border-radius: 4px;
+        overflow: hidden;
+    }
+    
+    .progress-fill {
+        height: 100%;
+        background: linear-gradient(90deg, var(--primary-color), var(--secondary-color));
+        transition: width 0.3s ease;
+    }
+    
+    .timer-display {
+        font-size: 1.25rem;
+        font-weight: 600;
+        padding: 0.5rem 1rem;
+        background: #f8fafc;
+        border-radius: 8px;
+    }
+    
+    .time-warning {
+        color: #ef4444;
+        animation: pulse 1s infinite;
+    }
+    
+    .question-card {
+        background: white;
+        border-radius: var(--radius);
+        padding: 2.5rem;
+        box-shadow: var(--shadow-md);
+    }
+    
+    .question-text {
+        font-size: 1.5rem;
+        margin-bottom: 2rem;
+        line-height: 1.4;
+        color: var(--heading-color);
+    }
+    
+    .answers-list {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        margin-bottom: 2rem;
+    }
+    
+    .answer-option {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        padding: 1rem 1.5rem;
+        background: #f8fafc;
+        border: 2px solid #e2e8f0;
+        border-radius: 12px;
+        cursor: pointer;
+        transition: all 0.2s;
+        text-align: left;
+        font-size: 1rem;
+    }
+    
+    .answer-option:hover {
+        border-color: var(--primary-color);
+        background: white;
+    }
+    
+    .answer-option.selected {
+        border-color: var(--primary-color);
+        background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(99, 102, 241, 0.05));
+    }
+    
+    .answer-letter {
+        width: 32px;
+        height: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: white;
+        border: 2px solid #e2e8f0;
+        border-radius: 50%;
+        font-weight: 600;
+        flex-shrink: 0;
+    }
+    
+    .answer-option.selected .answer-letter {
+        background: var(--primary-color);
+        border-color: var(--primary-color);
+        color: white;
+    }
+    
+    .answer-text {
+        flex: 1;
+    }
+    
+    .question-actions {
+        text-align: center;
+    }
+    
+    /* Results */
+    .results-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 70vh;
+    }
+    
+    .results-card {
+        text-align: center;
+        max-width: 500px;
+        padding: 3rem;
+    }
+    
+    .results-icon {
+        font-size: 5rem;
+        margin-bottom: 1rem;
+    }
+    
+    .results-card h1 {
+        margin-bottom: 0.5rem;
+    }
+    
+    .results-card h2 {
+        color: #64748b;
+        font-weight: 500;
+        margin-bottom: 2rem;
+    }
+    
+    .score-display {
+        font-size: 4rem;
+        font-weight: 800;
+        margin-bottom: 2rem;
+    }
+    
+    .score {
+        color: var(--secondary-color);
+    }
+    
+    .score-divider {
+        color: #cbd5e1;
+        margin: 0 0.25rem;
+    }
+    
+    .stats-row {
+        display: flex;
+        justify-content: center;
+        gap: 3rem;
+        margin-bottom: 2rem;
+        padding: 1.5rem;
+        background: #f8fafc;
+        border-radius: 12px;
+    }
+    
+    .stat {
+        text-align: center;
+    }
+    
+    .stat-value {
+        display: block;
+        font-size: 1.5rem;
+        font-weight: 700;
+        color: var(--heading-color);
+    }
+    
+    .stat-label {
+        font-size: 0.875rem;
+        color: #64748b;
+    }
+    
+    .results-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+    
+    .btn-outline-primary {
+        background: transparent;
+        color: var(--primary-color);
+        border: 2px solid var(--primary-color);
+    }
+    
+    .btn-outline-primary:hover {
+        background: var(--primary-color);
+        color: white;
+    }
+    
+    @@keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.5; }
+    }
+    
+    .btn-danger-soft {
+        background-color: #fef2f2;
+        color: #ef4444;
+        border: 1px solid #fecaca;
+        padding: 0.6rem 1.2rem;
+        border-radius: 8px;
+        font-weight: 600;
+        transition: all 0.2s;
+    }
+    
+    .btn-danger-soft:hover {
+        background-color: #fee2e2;
+        border-color: #ef4444;
+    }
+    
+    .review-section {
+        margin-top: 2rem;
+        text-align: left;
+        width: 100%;
+    }
+    
+    .review-card {
+        background: #f8fafc;
+        border-radius: 12px;
+        padding: 1.5rem;
+        margin-bottom: 1rem;
+        border-left: 5px solid #cbd5e1;
+    }
+    
+    .review-correct {
+        border-left-color: #22c55e;
+        background: #f0fdf4;
+    }
+    
+    .review-incorrect {
+        border-left-color: #ef4444;
+        background: #fef2f2;
+    }
+    
+    .review-card h4 {
+        margin-top: 0;
+        margin-bottom: 1rem;
+        font-size: 1.1rem;
+    }
+    
+    .review-option {
+        padding: 0.5rem;
+        border-radius: 6px;
+        margin-bottom: 0.25rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+    
+    .opt-correct {
+        color: #15803d;
+        font-weight: 700;
+        background: rgba(34, 197, 94, 0.1);
+    }
+    
+    .opt-wrong {
+        color: #b91c1c;
+        font-weight: 600;
+        text-decoration: line-through;
+    }
+    
+    .opt-selected {
+        border: 1px solid currentColor;
+    }
+</style>

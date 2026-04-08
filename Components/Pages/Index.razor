@@ -1,0 +1,235 @@
+@page "/"
+@rendermode InteractiveServer
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>QuizTrainer - Главная</PageTitle>
+
+<AuthorizeView>
+    <Authorized>
+        <div class="hero-section">
+            <div class="hero-content">
+                <div class="hero-icon">🎓</div>
+                <h1>Тренажер для подготовки к тестам</h1>
+                <AuthorizeView Roles="Admin">
+                    <Authorized Context="adminDescContext">
+                        <p>Управление контентом, просмотр статистики и контроль качества викторин на сайте.</p>
+                    </Authorized>
+                </AuthorizeView>
+                <AuthorizeView>
+                    <Authorized Context="userDescContext">
+                        @if (!userDescContext.User.IsInRole("Admin"))
+                        {
+                            <p>Создавайте викторины, тренируйтесь в блиц-опросе и готовьтесь к экзаменам эффективно.</p>
+                        }
+                    </Authorized>
+                </AuthorizeView>
+            </div>
+        </div>
+
+        <div class="features-grid">
+            <AuthorizeView Roles="Admin">
+                <Authorized Context="adminContext">
+                    <a href="/site-data" class="feature-card feature-card-link">
+                        <span class="feature-icon">📁</span>
+                        <h3>Данные сайта</h3>
+                        <p>Статистика пользователей и количество их активных викторин.</p>
+                        <span class="feature-action">Открыть →</span>
+                    </a>
+                    <a href="/quizzes" class="feature-card feature-card-link">
+                        <span class="feature-icon">📊</span>
+                        <h3>Все викторины</h3>
+                        <p>Просматривайте все созданные пользователями тесты.</p>
+                        <span class="feature-action">Открыть →</span>
+                    </a>
+                </Authorized>
+            </AuthorizeView>
+
+            <AuthorizeView>
+                <Authorized Context="userContext">
+                    @if (!userContext.User.IsInRole("Admin"))
+                    {
+                        <a href="/blitz" class="feature-card feature-card-link">
+                            <span class="feature-icon">⚡</span>
+                            <h3>Блиц-опрос</h3>
+                            <p>10 случайных вопросов за 60 секунд. Проверьте свою скорость!</p>
+                            <span class="feature-action">Начать блиц →</span>
+                        </a>
+                        <a href="/create-quiz" class="feature-card feature-card-link">
+                            <span class="feature-icon">📝</span>
+                            <h3>Создать викторину</h3>
+                            <p>Добавляйте свои вопросы и ответы для любой темы.</p>
+                            <span class="feature-action">Создать →</span>
+                        </a>
+                        <a href="/quizzes" class="feature-card feature-card-link">
+                            <span class="feature-icon">📊</span>
+                            <h3>Мои викторины</h3>
+                            <p>Просматривайте, редактируйте и проходите созданные тесты.</p>
+                            <span class="feature-action">Открыть →</span>
+                        </a>
+                    }
+                </Authorized>
+            </AuthorizeView>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <div class="auth-redirect-message">
+            <p>Перенаправление на страницу входа...</p>
+        </div>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity == null || !user.Identity.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/login");
+        }
+    }
+}
+
+<style>
+    .hero-section {
+        padding: 2rem 1.5rem;
+        background: linear-gradient(135deg, var(--sidebar-bg) 0%, #1e1b4b 100%);
+        border-radius: var(--radius);
+        color: white;
+        margin-bottom: 2rem;
+        text-align: center;
+        box-shadow: var(--shadow-lg);
+    }
+    
+    .hero-icon {
+        font-size: 3rem;
+        margin-bottom: 0.5rem;
+    }
+    
+    .hero-content {
+        max-width: 600px;
+        margin: 0 auto;
+    }
+    
+    .hero-section h1 {
+        font-size: 2rem;
+        font-weight: 800;
+        margin-bottom: 0.5rem;
+        line-height: 1.2;
+        color: white;
+        outline: none;
+        border: none;
+    }
+    
+    .hero-section p {
+        font-size: 1.1rem;
+        margin-bottom: 0.5rem;
+        color: #94a3b8;
+        line-height: 1.6;
+    }
+    
+    .hero-buttons {
+        display: flex;
+        gap: 1rem;
+        justify-content: center;
+        flex-wrap: wrap;
+    }
+    
+    .btn-lg {
+        padding: 1rem 2rem;
+        font-size: 1.1rem;
+    }
+    
+    .btn-accent {
+        background: linear-gradient(135deg, #f59e0b, #ef4444);
+        color: white;
+        border: none;
+    }
+    
+    .btn-accent:hover {
+        filter: brightness(1.1);
+        transform: translateY(-2px);
+    }
+
+    .features-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 1.5rem;
+    }
+    
+    .feature-card {
+        background: white;
+        padding: 2rem;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-md);
+        transition: var(--transition);
+        border: 1px solid #f1f5f9;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+    }
+    
+    .feature-card-link {
+        text-decoration: none;
+        color: inherit;
+        cursor: pointer;
+    }
+    
+    .feature-card:hover {
+        transform: translateY(-5px);
+        box-shadow: var(--shadow-lg);
+        border-color: var(--primary-color);
+    }
+    
+    .feature-icon {
+        font-size: 2.5rem;
+        margin-bottom: 1rem;
+        background: #f8fafc;
+        width: 60px;
+        height: 60px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 12px;
+    }
+    
+    .feature-card h3 {
+        margin-bottom: 0.75rem;
+        color: var(--heading-color);
+    }
+    
+    .feature-card p {
+        color: #64748b;
+        margin: 0 0 1rem 0;
+        line-height: 1.5;
+        flex: 1;
+    }
+    
+    .feature-action {
+        color: var(--primary-color);
+        font-weight: 600;
+        font-size: 0.95rem;
+    }
+    
+    .feature-card:hover .feature-action {
+        text-decoration: underline;
+    }
+    
+    @@media (max-width: 768px) {
+        .hero-section {
+            padding: 3rem 1.5rem;
+        }
+        
+        .hero-section h1 {
+            font-size: 2rem;
+        }
+    }
+    
+    @@keyframes float {
+        0% { transform: translateY(0px); }
+        50% { transform: translateY(-10px); }
+        100% { transform: translateY(0px); }
+    }
+</style>
